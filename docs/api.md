@@ -160,6 +160,24 @@ await camera.selectCamera(devices[0].deviceId, {
 
 ---
 
+### selectVideoFile(source)
+
+Plays a local or remote video on the bound `<video>` element instead of the camera. The video **loops** and is **muted** for autoplay. Sets `cameraReady` the same way as `selectCamera`. Call `setVideoElement()` first.
+
+- **source**: `File` (e.g. from `<input type="file" accept="video/*">`) or `string` URL (blob URL or same-origin / CORS-enabled asset).
+
+```ts
+await camera.selectVideoFile(fileFromInput)
+// or
+await camera.selectVideoFile('/assets/debug-pose.mp4')
+```
+
+Switch back to a live camera with `selectCamera(deviceId)`; tracking can stay running.
+
+**Notes:** Remote URLs need CORS headers compatible with `crossOrigin = 'anonymous'` so frame capture is not tainted. Supported codecs depend on the browser (typically MP4/H.264, WebM).
+
+---
+
 ### startTracking()
 
 Starts the detection loop. Requires `modelStatus === 'ready'` and an active camera (video element with stream). Frames are captured and sent to the worker; results are delivered via `onFrame`.
@@ -180,15 +198,22 @@ Full teardown: stops tracking, terminates the worker, stops the camera stream, a
 
 ### start(options?)
 
-Convenience: runs `init(options)`, then optionally selects a camera (if `options.deviceId` or first available), then `startTracking()` if the stream is active.
+Convenience: runs `init(options)`, then optionally selects a camera (if `options.deviceId` or first available) or a **video file** (if `options.videoSource`), then `startTracking()` if the stream is active.
 
-- **options**: optional `StartOptions` (extends `InitOptions` with `deviceId?`, `constraints?`).
+- **options**: optional `StartOptions` (extends `InitOptions` with `deviceId?`, `constraints?`, `videoSource?`).
+
+When **`videoSource`** is set, `start()` does not call `getAvailableCameras()` (no camera permission prompt).
 
 ```ts
 await camera.start({
   workerUrl: '/pose-camera-worker.js',
   deviceId: savedDeviceId,
   constraints: { width: { ideal: 640 }, height: { ideal: 480 } },
+})
+
+await camera.start({
+  workerUrl: '/pose-camera-worker.js',
+  videoSource: debugVideoFile,
 })
 ```
 

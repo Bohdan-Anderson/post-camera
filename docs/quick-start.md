@@ -71,7 +71,30 @@ const unsub = camera.onFaceUpdate((faces) => {
 
 See [API reference](./api.md#onfaceupdatecallback) for details.
 
-## 6. One-shot convenience
+## 6. Debug with a video file (no camera)
+
+For development, use a local video instead of the webcam. The file loops automatically; pose detection and face snapshots work the same way.
+
+```js
+const input = document.querySelector('input[type="file"]')
+input.addEventListener('change', async () => {
+  const file = input.files?.[0]
+  if (!file) return
+  await camera.init({ workerUrl: '...' })
+  await camera.selectVideoFile(file)
+  camera.startTracking()
+})
+```
+
+Or in one call (skips camera permission):
+
+```js
+await camera.start({ workerUrl: '...', videoSource: file })
+```
+
+Switch back to the camera with `selectCamera(deviceId)` anytime.
+
+## 7. One-shot convenience
 
 To init, pick a camera, and start tracking in one call:
 
@@ -81,7 +104,7 @@ await camera.start()
 
 You still need to call `setVideoElement` before `start()` if you want the preview on a specific `<video>`.
 
-## 7. Cleanup
+## 8. Cleanup
 
 When leaving the page or tearing down:
 

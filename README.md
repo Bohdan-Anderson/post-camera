@@ -67,9 +67,10 @@ Or configure your bundler to expose the worker (e.g. Vite’s `?worker` or copyi
 - **init(options?)**: Load model (worker). Options: `maxPoses`, `workerUrl`, `faceSnapshots` (`{ enabled, intervalMs? }`), `enableSmoothing` (default `false`), `modelType` (`'lite'` | `'full'`, default `'lite'`).
 - **getAvailableCameras()**: List video input devices.
 - **selectCamera(deviceId, constraints?)**: Start stream and attach to video element.
+- **selectVideoFile(source)**: Use a looped video file (`File` or URL) instead of the camera; same status and tracking flow as `selectCamera`.
 - **startTracking()** / **stopTracking()**: Start or stop the detection loop.
 - **dispose()**: Stop tracking, stop camera, reset state.
-- **start(options?)**: Init, optionally select camera, then start tracking.
+- **start(options?)**: Init, optionally select camera (or `videoSource` for debug), then start tracking.
 - **utils**: `getRelativeToShoulders(pose, options)` (center + all keypoints relative to center + body height), `getAvailableMedia()`, `getMediaPermission()`, `avgBetween`, `distanceBetween`.
 
 ## Documentation

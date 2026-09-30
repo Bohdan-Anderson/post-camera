@@ -3,6 +3,7 @@ import { getStatus, setStatus, subscribe, resetStatus } from './state/store.js'
 import {
   setVideoElement,
   selectCamera,
+  selectVideoFile,
   getAvailableCamerasWithPermission,
   stopCamera,
   isStreamActive,
@@ -45,6 +46,9 @@ export function createPoseCamera(): PoseCameraAPI {
     async selectCamera(deviceId, constraints) {
       await selectCamera(deviceId, constraints)
     },
+    async selectVideoFile(source) {
+      await selectVideoFile(source)
+    },
     startTracking() {
       detector.startTracking()
     },
@@ -59,13 +63,17 @@ export function createPoseCamera(): PoseCameraAPI {
     },
     async start(options?: StartOptions) {
       await this.init(options)
-      const permission = await getMediaPermission()
-      setStatus({ mediaPermission: permission })
-      const cameras = await this.getAvailableCameras()
-      if (options?.deviceId && cameras.some((c) => c.deviceId === options.deviceId)) {
-        await this.selectCamera(options.deviceId, options?.constraints)
-      } else if (cameras.length > 0 && !getVideoElement()) {
-        await this.selectCamera(cameras[0].deviceId, options?.constraints)
+      if (options?.videoSource != null) {
+        await this.selectVideoFile(options.videoSource)
+      } else {
+        const permission = await getMediaPermission()
+        setStatus({ mediaPermission: permission })
+        const cameras = await this.getAvailableCameras()
+        if (options?.deviceId && cameras.some((c) => c.deviceId === options.deviceId)) {
+          await this.selectCamera(options.deviceId, options?.constraints)
+        } else if (cameras.length > 0 && !getVideoElement()) {
+          await this.selectCamera(cameras[0].deviceId, options?.constraints)
+        }
       }
       if (isStreamActive() && getVideoElement()) {
         this.startTracking()

@@ -65,6 +65,8 @@ export interface InitOptions {
 export interface StartOptions extends InitOptions {
   deviceId?: string
   constraints?: MediaTrackConstraints
+  /** Local video file or URL; skips camera enumeration and permission prompt in start(). */
+  videoSource?: File | string
 }
 
 /**
@@ -82,6 +84,8 @@ export interface PoseCameraAPI {
   init(options?: InitOptions): Promise<void>
   getAvailableCameras(): Promise<MediaDeviceInfo[]>
   selectCamera(deviceId: string, constraints?: MediaTrackConstraints): Promise<void>
+  /** Use a looped video file or URL instead of the camera (same workflow as selectCamera). */
+  selectVideoFile(source: File | string): Promise<void>
   startTracking(): void
   stopTracking(): void
   dispose(): void
