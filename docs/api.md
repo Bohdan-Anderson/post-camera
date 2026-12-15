@@ -120,6 +120,8 @@ Loads the worker and the pose model. Must be called before `startTracking()`.
     - **intervalMs**: `number` (optional) — milliseconds between snapshot batches (default `2000`).
   - **enableSmoothing**: `boolean` — enable landmark smoothing for stability (adds some lag). Default `false`.
   - **modelType**: `'lite' | 'full'` — MoveNet model: `'lite'` (faster, default) or `'full'` (more accurate).
+  - **execution**: `'main' | 'worker'` — where inference runs. Default `'main'` (directly against the video element; measured far fresher). `'worker'` keeps inference off the main thread and requires `workerUrl` in most bundler setups.
+  - **captureMaxDimension**: `number` — worker mode only; longest capture side in px (default 256 lite / 384 full, `0` = native).
 
 ```ts
 await camera.init({
@@ -180,7 +182,7 @@ Switch back to a live camera with `selectCamera(deviceId)`; tracking can stay ru
 
 ### startTracking()
 
-Starts the detection loop. Requires `modelStatus === 'ready'` and an active camera (video element with stream). Frames are captured and sent to the worker; results are delivered via `onFrame`.
+Starts the detection loop. Requires `modelStatus === 'ready'` and an active camera (video element with stream). Frames are captured and run through the detector (main thread by default, worker if configured); results are delivered via `onFrame`, with timing fields (`capturedAt`, `poseAgeMs`, `captureMs`, `inferenceMs`, `skippedFrames`) on the options object.
 
 ---
 

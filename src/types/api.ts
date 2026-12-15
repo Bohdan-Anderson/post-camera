@@ -65,6 +65,14 @@ export interface FaceSnapshot {
 export type DetectorModelType = 'lite' | 'full'
 
 /**
+ * Where inference runs. 'main' (default) runs MoveNet on the main thread
+ * directly against the video element — no frame readback or worker transfer,
+ * which measured dramatically fresher in play. 'worker' keeps inference off
+ * the main thread at the cost of capture/readback/transfer latency.
+ */
+export type DetectorExecution = 'main' | 'worker'
+
+/**
  * Options for init() – model and worker.
  */
 export interface InitOptions {
@@ -86,6 +94,11 @@ export interface InitOptions {
    * Default: 256 for 'lite', 384 for 'full'. Set 0 to capture at native size.
    */
   captureMaxDimension?: number
+  /**
+   * Where inference runs. Default 'main'. 'worker' requires workerUrl
+   * (or ESM, where it defaults relative to the main script).
+   */
+  execution?: DetectorExecution
 }
 
 /**

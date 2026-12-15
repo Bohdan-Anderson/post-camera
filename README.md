@@ -1,6 +1,6 @@
 # pose-camera
 
-Plug-and-play camera and pose detection for the browser. Uses a **Web Worker** for pose detection so the main thread stays responsive.
+Plug-and-play camera and pose detection for the browser. Inference runs on the **main thread** by default — measured dramatically fresher than the worker pipeline in play (see Capture pipeline below); a Web Worker mode remains available.
 
 ## Install
 
@@ -46,10 +46,17 @@ await camera.start()
 
 ## How it works
 
-- **Main thread**: Camera, video element, your callbacks (`onFrame`, `onStatusChange`), and frame capture. No TensorFlow on the main thread.
-- **Web Worker**: TensorFlow and the pose model run in a dedicated worker. The **API you use is the same** – no worker-specific code.
+- **Main thread (default)**: Camera, video element, callbacks, and MoveNet inference directly against the video element. TFJS uploads the frame to a WebGL texture — no readback, conversion, or transfer.
+- **Web Worker (`execution: 'worker'`)**: TensorFlow and the pose model run in a dedicated worker; frames are captured, downscaled, and transferred. Keeps inference off the main thread at the cost of pose freshness. The **API you use is the same** either way.
 
 ### Capture pipeline (unreleased)
+
+A/B measured with a hold-to-capture whack-a-mole diagnostic (2026-12-14):
+main-thread inference was, in the player's words, "night and day" versus the
+worker pipelines. The worker hop — capture, `getImageData` readback, pixel
+conversion, transfer, serialisation — costs more freshness than main-thread
+inference costs responsiveness. Hence `execution: 'main'` is the default;
+pass `execution: 'worker'` to opt back in.
 
 Frames are downscaled before readback (longest side 256px for `lite`, 384px for
 `full`; override with `captureMaxDimension`, or `0` for native size) because
@@ -84,7 +91,7 @@ Or configure your bundler to expose the worker (e.g. Vite’s `?worker` or copyi
 - **onFrame(cb)**, **onStatusChange(cb)**: Subscribe; return unsubscribe.
 - **onFaceUpdate(cb)**: Subscribe to face snapshots (when `faceSnapshots.enabled`). Callback receives `FaceSnapshot[]` (128×128 face crops); return unsubscribe.
 - **setFaceSnapshotOptions(options)**: Enable/disable face snapshots at runtime; options: `{ enabled, intervalMs? }`.
-- **init(options?)**: Load model (worker). Options: `maxPoses`, `workerUrl`, `faceSnapshots` (`{ enabled, intervalMs? }`), `enableSmoothing` (default `false`), `modelType` (`'lite'` | `'full'`, default `'lite'`), `captureMaxDimension` (default 256 lite / 384 full, `0` = native).
+- **init(options?)**: Load model. Options: `maxPoses`, `workerUrl`, `faceSnapshots` (`{ enabled, intervalMs? }`), `enableSmoothing` (default `false`), `modelType` (`'lite'` | `'full'`, default `'lite'`), `captureMaxDimension` (worker mode; default 256 lite / 384 full, `0` = native), `execution` (`'main'` default, or `'worker'`).
 - **getAvailableCameras()**: List video input devices.
 - **selectCamera(deviceId, constraints?)**: Start stream and attach to video element.
 - **selectVideoFile(source)**: Use a looped video file (`File` or URL) instead of the camera; same status and tracking flow as `selectCamera`.

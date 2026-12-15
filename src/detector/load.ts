@@ -1,5 +1,5 @@
 import { setStatus } from '../state/store.js'
-import { createWorker } from './bridge.js'
+import { initDetector } from './bridge.js'
 import type { InitOptions } from '../types/api.js'
 
 /**
@@ -15,16 +15,18 @@ export function getWorkerUrl(options?: InitOptions): string | undefined {
 
 export async function loadModel(options?: InitOptions): Promise<void> {
   setStatus({ modelStatus: 'loading', error: null })
-  const url = getWorkerUrl(options)
-  if (!url) {
+  const execution = options?.execution ?? 'main'
+  const url = execution === 'worker' ? getWorkerUrl(options) : undefined
+  if (execution === 'worker' && !url) {
     const msg =
-      'workerUrl is required when using CommonJS. Pass init({ workerUrl }) or use ESM; see README.'
+      'workerUrl is required for worker execution when using CommonJS. Pass init({ workerUrl }) or use ESM; see README.'
     setStatus({ modelStatus: 'error', error: msg })
     throw new Error(msg)
   }
   try {
     const modelType = options?.modelType ?? 'lite'
-    await createWorker(url, {
+    await initDetector(url, {
+      execution,
       maxPoses: options?.maxPoses ?? 1,
       enableSmoothing: options?.enableSmoothing ?? false,
       modelType,

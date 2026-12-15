@@ -1,7 +1,8 @@
 import { getStatus, setStatus } from '../state/store.js'
 import { getVideoElement } from '../camera/element.js'
 import { processFaces } from '../face/snapshots.js'
-import type { FrameOptions, UserFrame } from '../types/api.js'
+import type { DetectorExecution, FrameOptions, UserFrame } from '../types/api.js'
+import type { PoseDetector } from '@tensorflow-models/pose-detection'
 import type { WorkerOutMessage } from './messages.js'
 
 type FrameCallback = (users: UserFrame[], options: FrameOptions) => void
@@ -13,7 +14,10 @@ let videoFrameCallbackId: number | null = null
 let captureCanvas: HTMLCanvasElement | null = null
 let captureCtx: CanvasRenderingContext2D | null = null
 
-let workerBusy = false
+let busy = false
+let execution: DetectorExecution = 'main'
+let mainDetector: PoseDetector | null = null
+let mainMaxPoses = 1
 let tracking = false
 let skippedSinceLastPose = 0
 /** Longest capture side in px; 0 = native camera size. Set on init. */
@@ -47,14 +51,33 @@ export function addFrameCallback(cb: FrameCallback): () => void {
  * Payload sent to the worker on init. Defaults are applied by the caller (load.ts).
  */
 export interface WorkerInitPayload {
+  execution: DetectorExecution
   maxPoses: number
   enableSmoothing: boolean
   modelType: 'lite' | 'full'
   captureMaxDimension: number
 }
 
-export function createWorker(workerUrl: string, initPayload: WorkerInitPayload): Promise<void> {
+export async function initDetector(
+  workerUrl: string | undefined,
+  initPayload: WorkerInitPayload,
+): Promise<void> {
   captureMaxDimension = initPayload.captureMaxDimension
+  execution = initPayload.execution
+  mainMaxPoses = initPayload.maxPoses
+  if (execution === 'main') {
+    if (!mainDetector) {
+      const { createMainDetector } = await import('./main.js')
+      mainDetector = await createMainDetector(initPayload)
+    }
+    setStatus({ modelStatus: 'ready', error: null })
+    return
+  }
+  if (!workerUrl) throw new Error('workerUrl is required for worker execution')
+  await createWorker(workerUrl, initPayload)
+}
+
+function createWorker(workerUrl: string, initPayload: WorkerInitPayload): Promise<void> {
   return new Promise((resolve, reject) => {
     if (worker) {
       resolve()
@@ -68,15 +91,15 @@ export function createWorker(workerUrl: string, initPayload: WorkerInitPayload):
           setStatus({ modelStatus: 'ready', error: null })
           resolve()
         } else if (d.type === 'frame-error') {
-          workerBusy = false
+          busy = false
           pending = null
         } else if (d.type === 'error') {
-          workerBusy = false
+          busy = false
           pending = null
           setStatus({ modelStatus: 'error', error: d.message ?? 'Worker error' })
           reject(new Error(d.message))
         } else if (d.type === 'poses') {
-          workerBusy = false
+          busy = false
           const receivedAt = performance.now()
           const frame = pending
           pending = null
@@ -112,7 +135,7 @@ export function createWorker(workerUrl: string, initPayload: WorkerInitPayload):
         }
       }
       worker.onerror = () => {
-        workerBusy = false
+        busy = false
         pending = null
         setStatus({ modelStatus: 'error', error: 'Worker failed to load' })
         reject(new Error('Worker failed to load'))
@@ -130,8 +153,9 @@ export function createWorker(workerUrl: string, initPayload: WorkerInitPayload):
 }
 
 export function captureAndPostFrame(): void {
-  if (!worker) return
-  if (workerBusy) {
+  if (execution === 'worker' && !worker) return
+  if (execution === 'main' && !mainDetector) return
+  if (busy) {
     // Latest-frame-wins: drop this frame rather than queueing stale work or
     // latching into a half-framerate mode. The next capture grabs the newest
     // video frame, so pose age stays bounded by one inference, not two.
@@ -140,6 +164,10 @@ export function captureAndPostFrame(): void {
   }
   const video = getVideoElement()
   if (!video || video.readyState < 2) return
+  if (execution === 'main') {
+    void captureMainThread(video)
+    return
+  }
   const sourceWidth = video.videoWidth
   const sourceHeight = video.videoHeight
   if (sourceWidth === 0 || sourceHeight === 0) return
@@ -185,7 +213,11 @@ export function captureAndPostFrame(): void {
     skippedFrames: skippedSinceLastPose,
   }
   skippedSinceLastPose = 0
-  workerBusy = true
+  if (!worker) {
+    pending = null
+    return
+  }
+  busy = true
   // Send the RGBA buffer as-is (transferred, not copied). The worker wraps it
   // in ImageData directly — no per-pixel conversion loop on either side.
   worker.postMessage(
@@ -197,6 +229,44 @@ export function captureAndPostFrame(): void {
     },
     [imageData.data.buffer],
   )
+}
+
+async function captureMainThread(video: HTMLVideoElement): Promise<void> {
+  if (!mainDetector) return
+  busy = true
+  const capturedAt = performance.now()
+  const skippedFrames = skippedSinceLastPose
+  skippedSinceLastPose = 0
+  try {
+    // TFJS uploads the video frame straight to a WebGL texture: no
+    // getImageData readback, no conversion, no transfer. Keypoints come
+    // back in source-video coordinates.
+    const poses = await mainDetector.estimatePoses(video, {
+      flipHorizontal: false,
+      maxPoses: mainMaxPoses,
+    })
+    const receivedAt = performance.now()
+    const users: UserFrame[] = poses.map((pose, index) => ({ pose, index }))
+    setStatus({ trackedUserCount: users.length, tracking: true })
+    const options: FrameOptions = {
+      width: video.videoWidth,
+      height: video.videoHeight,
+      capturedAt,
+      receivedAt,
+      captureMs: 0,
+      inferenceMs: receivedAt - capturedAt,
+      poseAgeMs: receivedAt - capturedAt,
+      captureWidth: video.videoWidth,
+      captureHeight: video.videoHeight,
+      skippedFrames,
+    }
+    frameCallbacks.forEach((cb) => cb(users, options))
+    processFaces(users, video.videoWidth, video.videoHeight)
+  } catch {
+    // One bad frame must not wedge tracking; busy clears in finally.
+  } finally {
+    busy = false
+  }
 }
 
 type VideoFrameCallbackVideo = HTMLVideoElement & {
@@ -240,7 +310,7 @@ export function stopLoop(): void {
     video.cancelVideoFrameCallback(videoFrameCallbackId)
   }
   videoFrameCallbackId = null
-  workerBusy = false
+  busy = false
   pending = null
   skippedSinceLastPose = 0
   setStatus({ tracking: false, trackedUserCount: 0 })
@@ -252,10 +322,14 @@ export function terminateWorker(): void {
     worker.terminate()
     worker = null
   }
+  if (mainDetector) {
+    mainDetector.dispose()
+    mainDetector = null
+  }
   captureCanvas = null
   captureCtx = null
 }
 
 export function isWorkerReady(): boolean {
-  return worker != null && getStatus().modelStatus === 'ready'
+  return (worker != null || mainDetector != null) && getStatus().modelStatus === 'ready'
 }
