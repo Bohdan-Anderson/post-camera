@@ -1,5 +1,5 @@
 /**
- * Main-thread detector.
+ * MoveNet detector, main thread.
  *
  * Measured against the worker pipeline in the whack-a-mole diagnostic
  * (2026-12-14), running MoveNet on the main thread was "night and day"
@@ -9,21 +9,20 @@
  * does block the main thread while it runs, but the pose that comes back is
  * far fresher, which is what players feel.
  *
- * Loaded via dynamic import so worker-mode consumers don't pull TFJS into
- * their main bundle.
+ * Loaded via dynamic import so TFJS only enters the bundle when init() runs.
  */
 import '@tensorflow/tfjs-backend-webgl'
 import * as tf from '@tensorflow/tfjs-core'
 import * as poseDetection from '@tensorflow-models/pose-detection'
 
-export interface MainDetectorOptions {
+export interface DetectorOptions {
   maxPoses: number
   enableSmoothing: boolean
   modelType: 'lite' | 'full'
 }
 
-export async function createMainDetector(
-  options: MainDetectorOptions,
+export async function createDetector(
+  options: DetectorOptions,
 ): Promise<poseDetection.PoseDetector> {
   await tf.setBackend('webgl')
   await tf.ready()

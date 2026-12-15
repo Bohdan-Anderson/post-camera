@@ -83,7 +83,6 @@ Keypoint names (indices): nose, left_eye, right_eye, left_ear, right_ear, left_s
 ```ts
 interface InitOptions {
   maxPoses?: number           // default 1
-  workerUrl?: string           // URL of pose-camera-worker.js (required in most bundler setups)
   faceSnapshots?: FaceSnapshotOptions  // enable face snapshots (128×128 crops at interval)
   enableSmoothing?: boolean   // landmark smoothing (adds some lag; default false)
   modelType?: DetectorModelType  // 'lite' (faster) or 'full' (more accurate); default 'lite'

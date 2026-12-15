@@ -2,8 +2,8 @@ import { loadModel } from './load.js'
 import { startTracking, stopTracking } from './loop.js'
 import {
   addFrameCallback,
-  terminateWorker,
-  isWorkerReady,
+  disposeDetector,
+  isDetectorReady,
 } from './bridge.js'
 
 export async function init(options?: import('../types/api.js').InitOptions): Promise<void> {
@@ -13,11 +13,11 @@ export async function init(options?: import('../types/api.js').InitOptions): Pro
 export { startTracking, stopTracking }
 
 export function dispose(): void {
-  terminateWorker()
+  disposeDetector()
 }
 
 export function getDetectorReady(): boolean {
-  return isWorkerReady()
+  return isDetectorReady()
 }
 
 export { addFrameCallback }

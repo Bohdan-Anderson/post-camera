@@ -1,7 +1,7 @@
 {
   "name": "pose-camera",
   "version": "0.3.5",
-  "description": "Plug-and-play camera and pose detection with Web Worker-based tracking",
+  "description": "Plug-and-play camera and pose detection for the browser (MoveNet on the main thread)",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

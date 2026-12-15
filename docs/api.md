@@ -2,7 +2,7 @@
 
 ## createPoseCamera()
 
-Creates a new pose camera instance. Each instance has its own state, worker, and callbacks.
+Creates a new pose camera instance. Each instance has its own state and callbacks.
 
 ```ts
 const camera = createPoseCamera()
@@ -21,7 +21,7 @@ Current state. Read-only; subscribe to changes with `onStatusChange`.
 | `cameraReady`       | `boolean`                                                            | Camera stream is attached and active             |
 | `tracking`          | `boolean`                                                            | Detection loop is running                        |
 | `trackedUserCount`  | `number`                                                             | Number of poses in the last frame (0 to maxPoses)|
-| `modelStatus`       | `'idle' \| 'loading' \| 'ready' \| 'error'`                         | Worker/model state                               |
+| `modelStatus`       | `'idle' \| 'loading' \| 'ready' \| 'error'`                         | Model state                               |
 | `mediaPermission`   | `'granted' \| 'denied' \| 'prompt' \| 'unsupported'`                | Camera permission (unsupported in some browsers) |
 | `error`             | `string \| null`                                                     | Last error message                               |
 
@@ -110,23 +110,19 @@ const unsub = camera.onStatusChange((status) => {
 
 ### init(options?)
 
-Loads the worker and the pose model. Must be called before `startTracking()`.
+Loads the pose model (main thread). Must be called before `startTracking()`.
 
 - **options** (optional):
   - **maxPoses**: `number` — max poses to detect (default `1`).
-  - **workerUrl**: `string` — URL of the worker script. Required in most bundler setups.
   - **faceSnapshots**: `FaceSnapshotOptions` — enable face snapshots and set interval.
     - **enabled**: `boolean` — enable periodic 128×128 face crops (default `false`).
     - **intervalMs**: `number` (optional) — milliseconds between snapshot batches (default `2000`).
   - **enableSmoothing**: `boolean` — enable landmark smoothing for stability (adds some lag). Default `false`.
   - **modelType**: `'lite' | 'full'` — MoveNet model: `'lite'` (faster, default) or `'full'` (more accurate).
-  - **execution**: `'main' | 'worker'` — where inference runs. Default `'main'` (directly against the video element; measured far fresher). `'worker'` keeps inference off the main thread and requires `workerUrl` in most bundler setups.
-  - **captureMaxDimension**: `number` — worker mode only; longest capture side in px (default 256 lite / 384 full, `0` = native).
 
 ```ts
 await camera.init({
   maxPoses: 2,
-  workerUrl: '/pose-camera-worker.js',
   faceSnapshots: { enabled: true, intervalMs: 2000 },
   enableSmoothing: false,
   modelType: 'lite',
@@ -182,7 +178,7 @@ Switch back to a live camera with `selectCamera(deviceId)`; tracking can stay ru
 
 ### startTracking()
 
-Starts the detection loop. Requires `modelStatus === 'ready'` and an active camera (video element with stream). Frames are captured and run through the detector (main thread by default, worker if configured); results are delivered via `onFrame`, with timing fields (`capturedAt`, `poseAgeMs`, `captureMs`, `inferenceMs`, `skippedFrames`) on the options object.
+Starts the detection loop. Requires `modelStatus === 'ready'` and an active camera (video element with stream). Frames are run through the detector on the main thread, directly against the video element; results are delivered via `onFrame`, with timing fields (`capturedAt`, `poseAgeMs`, `inferenceMs`, `skippedFrames`) on the options object.
 
 ---
 
@@ -194,7 +190,7 @@ Stops the detection loop. Does not stop the camera stream.
 
 ### dispose()
 
-Full teardown: stops tracking, terminates the worker, stops the camera stream, and resets status. Call when unmounting or when you are done with the instance.
+Full teardown: stops tracking, disposes the detector, stops the camera stream, and resets status. Call when unmounting or when you are done with the instance.
 
 ---
 
@@ -208,13 +204,11 @@ When **`videoSource`** is set, `start()` does not call `getAvailableCameras()` (
 
 ```ts
 await camera.start({
-  workerUrl: '/pose-camera-worker.js',
   deviceId: savedDeviceId,
   constraints: { width: { ideal: 640 }, height: { ideal: 480 } },
 })
 
 await camera.start({
-  workerUrl: '/pose-camera-worker.js',
   videoSource: debugVideoFile,
 })
 ```

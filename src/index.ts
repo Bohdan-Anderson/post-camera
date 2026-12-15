@@ -14,7 +14,6 @@ export type {
   RelativeKeypoint,
   Pose,
   DetectorModelType,
-  DetectorExecution,
 } from './types/api.js'
 
 declare global {

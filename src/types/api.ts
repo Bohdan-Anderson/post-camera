@@ -4,28 +4,22 @@ import type { Status } from './status.js'
 /**
  * Frame dimensions and timing passed with each pose callback.
  *
- * `width`/`height` are the source video dimensions, and keypoint coordinates are
- * scaled back into that space, regardless of the (smaller) capture size actually
- * sent to the model. All timestamps are `performance.now()` on the main thread,
- * so games can compute pose age and extrapolate: `performance.now() - capturedAt`.
+ * `width`/`height` are the source video dimensions; keypoint coordinates are in
+ * that space. Timestamps are `performance.now()`, so games can compute pose age
+ * and extrapolate: `performance.now() - capturedAt`.
  */
 export interface FrameOptions {
   width: number
   height: number
   /** When the video frame that produced these poses was captured. */
   capturedAt?: number
-  /** When the poses arrived back on the main thread. */
+  /** When inference finished and the poses were delivered. */
   receivedAt?: number
-  /** Main-thread time spent capturing/downscaling/reading back the frame. */
-  captureMs?: number
-  /** Worker time spent in estimatePoses (duration only; worker clock differs). */
+  /** Time spent in estimatePoses. */
   inferenceMs?: number
-  /** Capture start -> poses received. How old this pose is when you get it. */
+  /** Capture start -> poses delivered. How old this pose is when you get it. */
   poseAgeMs?: number
-  /** Size actually sent to the model, after downscaling. */
-  captureWidth?: number
-  captureHeight?: number
-  /** Video frames skipped (worker still busy) since the previous pose. */
+  /** Video frames skipped (inference still busy) since the previous pose. */
   skippedFrames?: number
 }
 
@@ -65,40 +59,16 @@ export interface FaceSnapshot {
 export type DetectorModelType = 'lite' | 'full'
 
 /**
- * Where inference runs. 'main' (default) runs MoveNet on the main thread
- * directly against the video element — no frame readback or worker transfer,
- * which measured dramatically fresher in play. 'worker' keeps inference off
- * the main thread at the cost of capture/readback/transfer latency.
- */
-export type DetectorExecution = 'main' | 'worker'
-
-/**
- * Options for init() – model and worker.
+ * Options for init() – the model.
  */
 export interface InitOptions {
   maxPoses?: number
-  /** URL to the worker script. If not set, uses default relative to main script. */
-  workerUrl?: string
   /** Enable and configure face snapshots from the video feed. */
   faceSnapshots?: FaceSnapshotOptions
   /** Enable landmark smoothing (adds some lag for stability). Default false. */
   enableSmoothing?: boolean
   /** MoveNet model: 'lite' (faster) or 'full' (more accurate). Default 'lite'. */
   modelType?: DetectorModelType
-  /**
-   * Longest side (px) of the frame sent to the model. Capture is downscaled to
-   * fit before readback — MoveNet Lightning consumes 192×192 and Thunder
-   * 256×256, so sending native camera resolution only burns main-thread time
-   * in drawImage/getImageData and worker time rebuilding pixels the model
-   * discards. Keypoints are scaled back to source-video coordinates.
-   * Default: 256 for 'lite', 384 for 'full'. Set 0 to capture at native size.
-   */
-  captureMaxDimension?: number
-  /**
-   * Where inference runs. Default 'main'. 'worker' requires workerUrl
-   * (or ESM, where it defaults relative to the main script).
-   */
-  execution?: DetectorExecution
 }
 
 /**

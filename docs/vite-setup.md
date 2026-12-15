@@ -1,89 +1,16 @@
 # Vite setup
 
-Example of using `pose-camera` in a Vite project so the worker script loads correctly.
+Example of using `pose-camera` in a Vite project. Inference runs on the main
+thread, so there is no worker file to copy and no URL to configure — install
+the package and its peers, then call the API.
 
-## 1. Create a Vite app (if needed)
+## 1. Install
 
 ```bash
-npm create vite@latest my-pose-app -- --template vanilla-ts
-cd my-pose-app
-npm install
 npm install pose-camera @tensorflow-models/pose-detection @tensorflow/tfjs-core @tensorflow/tfjs-backend-webgl
 ```
 
-## 2. Copy the worker into your build
-
-The worker is a single file that must be served next to your app. Two options.
-
-### Option A: Public folder (simplest)
-
-Copy the worker into `public/` so Vite serves it as-is:
-
-```bash
-cp node_modules/pose-camera/dist/pose-camera-worker.js public/
-```
-
-Then init with the public URL:
-
-```ts
-const camera = createPoseCamera()
-await camera.init({
-  workerUrl: '/pose-camera-worker.js',
-})
-```
-
-### Option B: Resolve from node_modules
-
-Point the worker URL at the package’s built file. After build, your app is served from `dist/`, so the worker path must be valid at runtime. For development (Vite dev server), you can use:
-
-```ts
-await camera.init({
-  workerUrl: new URL(
-    'pose-camera/dist/pose-camera-worker.js',
-    import.meta.url
-  ).href,
-})
-```
-
-That resolves to `node_modules/pose-camera/dist/pose-camera-worker.js` when the main script is loaded from `node_modules` (e.g. in dev). For production, either copy the worker into `public/` (Option A) or configure Vite to copy it into `dist/` (see Option C).
-
-### Option C: Vite plugin to copy worker
-
-In `vite.config.ts`:
-
-```ts
-import { defineConfig } from 'vite'
-import path from 'path'
-import fs from 'fs'
-
-export default defineConfig({
-  plugins: [
-    {
-      name: 'copy-pose-camera-worker',
-      writeBundle() {
-        const src = path.resolve(
-          process.cwd(),
-          'node_modules/pose-camera/dist/pose-camera-worker.js'
-        )
-        const dest = path.resolve(process.cwd(), 'dist/pose-camera-worker.js')
-        fs.copyFileSync(src, dest)
-      },
-    },
-  ],
-})
-```
-
-Then use:
-
-```ts
-await camera.init({
-  workerUrl: new URL('./pose-camera-worker.js', import.meta.url).href,
-})
-```
-
-After `vite build`, `dist/pose-camera-worker.js` will exist and the URL will work.
-
-## 3. Minimal app example
+## 2. Example
 
 **index.html**
 
@@ -127,10 +54,7 @@ camera.onFrame((users, options) => {
 })
 
 async function main() {
-  await camera.init({
-    workerUrl: '/pose-camera-worker.js', // if using public/
-    // or: workerUrl: new URL('pose-camera/dist/pose-camera-worker.js', import.meta.url).href,
-  })
+  await camera.init()
   const cameras = await camera.getAvailableCameras()
   if (cameras.length === 0) {
     statusEl.textContent = 'No cameras found'
@@ -145,8 +69,10 @@ main().catch((err) => {
 })
 ```
 
-Run with `npm run dev`; ensure the worker URL is reachable (e.g. file in `public/` or correct path to `node_modules/pose-camera/dist/pose-camera-worker.js`).
+Run with `npm run dev`.
 
-## 4. Vue / React
+## 3. Vue / React
 
-Same idea: install deps, copy or expose the worker, then call `createPoseCamera()`, `setVideoElement()`, `init({ workerUrl })`, `selectCamera()`, `startTracking()` (e.g. in `onMounted` / `useEffect`). Call `dispose()` in `onBeforeUnmount` / cleanup.
+Same idea: install deps, then call `createPoseCamera()`, `setVideoElement()`,
+`init()`, `selectCamera()`, `startTracking()` (e.g. in `onMounted` /
+`useEffect`). Call `dispose()` in `onBeforeUnmount` / cleanup.
