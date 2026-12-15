@@ -2,11 +2,31 @@ import type { Pose } from '@tensorflow-models/pose-detection'
 import type { Status } from './status.js'
 
 /**
- * Frame dimensions passed with each pose callback.
+ * Frame dimensions and timing passed with each pose callback.
+ *
+ * `width`/`height` are the source video dimensions, and keypoint coordinates are
+ * scaled back into that space, regardless of the (smaller) capture size actually
+ * sent to the model. All timestamps are `performance.now()` on the main thread,
+ * so games can compute pose age and extrapolate: `performance.now() - capturedAt`.
  */
 export interface FrameOptions {
   width: number
   height: number
+  /** When the video frame that produced these poses was captured. */
+  capturedAt?: number
+  /** When the poses arrived back on the main thread. */
+  receivedAt?: number
+  /** Main-thread time spent capturing/downscaling/reading back the frame. */
+  captureMs?: number
+  /** Worker time spent in estimatePoses (duration only; worker clock differs). */
+  inferenceMs?: number
+  /** Capture start -> poses received. How old this pose is when you get it. */
+  poseAgeMs?: number
+  /** Size actually sent to the model, after downscaling. */
+  captureWidth?: number
+  captureHeight?: number
+  /** Video frames skipped (worker still busy) since the previous pose. */
+  skippedFrames?: number
 }
 
 /**
@@ -57,6 +77,15 @@ export interface InitOptions {
   enableSmoothing?: boolean
   /** MoveNet model: 'lite' (faster) or 'full' (more accurate). Default 'lite'. */
   modelType?: DetectorModelType
+  /**
+   * Longest side (px) of the frame sent to the model. Capture is downscaled to
+   * fit before readback — MoveNet Lightning consumes 192×192 and Thunder
+   * 256×256, so sending native camera resolution only burns main-thread time
+   * in drawImage/getImageData and worker time rebuilding pixels the model
+   * discards. Keypoints are scaled back to source-video coordinates.
+   * Default: 256 for 'lite', 384 for 'full'. Set 0 to capture at native size.
+   */
+  captureMaxDimension?: number
 }
 
 /**

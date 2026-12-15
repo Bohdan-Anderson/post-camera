@@ -23,6 +23,8 @@ camera.setVideoElement(document.querySelector('video'))
 // Callbacks
 camera.onFrame((users, options) => {
   console.log(users.length, 'user(s)', options.width, options.height)
+  // options also carries timing: capturedAt, poseAgeMs, captureMs,
+  // inferenceMs, captureWidth/Height, skippedFrames
 })
 camera.onStatusChange((status) => {
   console.log('status', status.cameraReady, status.tracking, status.modelStatus)
@@ -45,7 +47,25 @@ await camera.start()
 ## How it works
 
 - **Main thread**: Camera, video element, your callbacks (`onFrame`, `onStatusChange`), and frame capture. No TensorFlow on the main thread.
-- **Web Worker**: TensorFlow and the pose model run in a dedicated worker. Frames are sent as RGB data; poses are posted back. The **API you use is the same** – no worker-specific code.
+- **Web Worker**: TensorFlow and the pose model run in a dedicated worker. The **API you use is the same** – no worker-specific code.
+
+### Capture pipeline (0.4.0)
+
+Frames are downscaled before readback (longest side 256px for `lite`, 384px for
+`full`; override with `captureMaxDimension`, or `0` for native size) because
+MoveNet consumes 192×192 / 256×256 — native-resolution capture only burned
+main-thread time in `drawImage`/`getImageData` and worker time rebuilding
+pixels the model discards. The RGBA buffer is transferred as-is and wrapped in
+`ImageData` in the worker; there is no per-pixel conversion loop on either
+side. Keypoints are scaled back to source-video coordinates, so `onFrame`
+consumers see no change.
+
+Capture is driven by `requestVideoFrameCallback` where available (new camera
+frames, not display frames), with latest-frame-wins dropping while the worker
+is busy — no half-framerate mode. Every `onFrame` options object carries
+`capturedAt`, `receivedAt`, `captureMs`, `inferenceMs`, `poseAgeMs`,
+`captureWidth/Height`, and `skippedFrames`, so a game can measure tracking
+latency and extrapolate poses by their age.
 
 The worker script is loaded from `pose-camera-worker.js` next to the main script. With a **bundler** (Vite, Webpack, etc.), you may need to pass the worker URL so it resolves correctly:
 
@@ -64,7 +84,7 @@ Or configure your bundler to expose the worker (e.g. Vite’s `?worker` or copyi
 - **onFrame(cb)**, **onStatusChange(cb)**: Subscribe; return unsubscribe.
 - **onFaceUpdate(cb)**: Subscribe to face snapshots (when `faceSnapshots.enabled`). Callback receives `FaceSnapshot[]` (128×128 face crops); return unsubscribe.
 - **setFaceSnapshotOptions(options)**: Enable/disable face snapshots at runtime; options: `{ enabled, intervalMs? }`.
-- **init(options?)**: Load model (worker). Options: `maxPoses`, `workerUrl`, `faceSnapshots` (`{ enabled, intervalMs? }`), `enableSmoothing` (default `false`), `modelType` (`'lite'` | `'full'`, default `'lite'`).
+- **init(options?)**: Load model (worker). Options: `maxPoses`, `workerUrl`, `faceSnapshots` (`{ enabled, intervalMs? }`), `enableSmoothing` (default `false`), `modelType` (`'lite'` | `'full'`, default `'lite'`), `captureMaxDimension` (default 256 lite / 384 full, `0` = native).
 - **getAvailableCameras()**: List video input devices.
 - **selectCamera(deviceId, constraints?)**: Start stream and attach to video element.
 - **selectVideoFile(source)**: Use a looped video file (`File` or URL) instead of the camera; same status and tracking flow as `selectCamera`.

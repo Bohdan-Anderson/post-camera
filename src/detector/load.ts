@@ -23,10 +23,15 @@ export async function loadModel(options?: InitOptions): Promise<void> {
     throw new Error(msg)
   }
   try {
+    const modelType = options?.modelType ?? 'lite'
     await createWorker(url, {
       maxPoses: options?.maxPoses ?? 1,
       enableSmoothing: options?.enableSmoothing ?? false,
-      modelType: options?.modelType ?? 'lite',
+      modelType,
+      // Lightning consumes 192x192, Thunder 256x256; capture a little above
+      // that so downscaling in the model still has clean edges to work with.
+      captureMaxDimension:
+        options?.captureMaxDimension ?? (modelType === 'full' ? 384 : 256),
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to load model'
