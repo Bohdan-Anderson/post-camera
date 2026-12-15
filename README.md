@@ -49,7 +49,7 @@ await camera.start()
 - **Main thread**: Camera, video element, your callbacks (`onFrame`, `onStatusChange`), and frame capture. No TensorFlow on the main thread.
 - **Web Worker**: TensorFlow and the pose model run in a dedicated worker. The **API you use is the same** – no worker-specific code.
 
-### Capture pipeline (0.4.0)
+### Capture pipeline (unreleased)
 
 Frames are downscaled before readback (longest side 256px for `lite`, 384px for
 `full`; override with `captureMaxDimension`, or `0` for native size) because
