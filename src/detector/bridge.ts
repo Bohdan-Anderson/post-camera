@@ -1,29 +1,27 @@
 import { getStatus, setStatus } from '../state/store.js'
 import { getVideoElement } from '../camera/element.js'
 import { processFaces } from '../face/snapshots.js'
-import type { UserFrame } from '../types/api.js'
+import type { FrameOptions, UserFrame } from '../types/api.js'
+import type { PoseDetector } from '@tensorflow-models/pose-detection'
 
-const SKIP_THRESHOLD = 4
-const RECOVERY_SENDS = 16
+type FrameCallback = (users: UserFrame[], options: FrameOptions) => void
 
-const frameCallbacks: ((users: UserFrame[], options: { width: number; height: number }) => void)[] = []
-let worker: Worker | null = null
+const frameCallbacks: FrameCallback[] = []
 let rafId: number | null = null
-let captureCanvas: HTMLCanvasElement | null = null
-let captureCtx: CanvasRenderingContext2D | null = null
+let videoFrameCallbackId: number | null = null
 
-let workerBusy = false
-let consecutiveSkips = 0
-let halfFramerateMode = false
-let tickCount = 0
-let sendsWithoutSkip = 0
+let detector: PoseDetector | null = null
+let maxPoses = 1
+let busy = false
+let tracking = false
+let skippedSinceLastPose = 0
 
-export function setFrameCallbacks(cbs: typeof frameCallbacks): void {
+export function setFrameCallbacks(cbs: FrameCallback[]): void {
   frameCallbacks.length = 0
   frameCallbacks.push(...cbs)
 }
 
-export function addFrameCallback(cb: (users: UserFrame[], options: { width: number; height: number }) => void): () => void {
+export function addFrameCallback(cb: FrameCallback): () => void {
   frameCallbacks.push(cb)
   return () => {
     const i = frameCallbacks.indexOf(cb)
@@ -31,142 +29,129 @@ export function addFrameCallback(cb: (users: UserFrame[], options: { width: numb
   }
 }
 
-/**
- * Payload sent to the worker on init. Defaults are applied by the caller (load.ts).
- */
-export interface WorkerInitPayload {
+export interface DetectorInitOptions {
   maxPoses: number
   enableSmoothing: boolean
   modelType: 'lite' | 'full'
 }
 
-export function createWorker(workerUrl: string, initPayload: WorkerInitPayload): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (worker) {
-      resolve()
-      return
-    }
-    try {
-      worker = new Worker(workerUrl)
-      worker.onmessage = (e: MessageEvent<{ type: string; poses?: unknown[]; width?: number; height?: number; message?: string }>) => {
-        const d = e.data
-        if (d.type === 'ready') {
-          setStatus({ modelStatus: 'ready', error: null })
-          resolve()
-        } else if (d.type === 'error') {
-          setStatus({ modelStatus: 'error', error: d.message ?? 'Worker error' })
-          reject(new Error(d.message))
-        } else if (d.type === 'poses' && d.poses && d.width != null && d.height != null) {
-          workerBusy = false
-          const users: UserFrame[] = (d.poses as import('@tensorflow-models/pose-detection').Pose[]).map(
-            (pose, index) => ({ pose, index }),
-          )
-          setStatus({ trackedUserCount: users.length, tracking: true })
-          frameCallbacks.forEach((cb) => cb(users, { width: d.width!, height: d.height! }))
-          processFaces(users, d.width, d.height)
-        }
-      }
-      worker.onerror = () => {
-        setStatus({ modelStatus: 'error', error: 'Worker failed to load' })
-        reject(new Error('Worker failed to load'))
-      }
-      worker.postMessage({
-        type: 'init',
-        maxPoses: initPayload.maxPoses,
-        enableSmoothing: initPayload.enableSmoothing,
-        modelType: initPayload.modelType,
-      })
-    } catch (err) {
-      reject(err)
-    }
-  })
+/**
+ * Load MoveNet on the main thread. Inference runs directly against the video
+ * element: TFJS uploads the frame to a WebGL texture, with no getImageData
+ * readback, pixel conversion, or worker transfer in between. Measured
+ * against worker pipelines in a hold-to-capture diagnostic (2026-12-14),
+ * this was "night and day" fresher — the worker hop was the sluggishness,
+ * not the model. There is deliberately no worker mode.
+ */
+export async function initDetector(options: DetectorInitOptions): Promise<void> {
+  maxPoses = options.maxPoses
+  if (!detector) {
+    const { createDetector } = await import('./main.js')
+    detector = await createDetector(options)
+  }
+  setStatus({ modelStatus: 'ready', error: null })
 }
 
-export function captureAndPostFrame(): void {
-  if (!worker) return
-  if (workerBusy) {
-    consecutiveSkips++
-    if (consecutiveSkips >= SKIP_THRESHOLD) {
-      halfFramerateMode = true
-      sendsWithoutSkip = 0
-    }
+export function captureFrame(): void {
+  if (!detector) return
+  if (busy) {
+    // Latest-frame-wins: drop this frame rather than queueing stale work.
+    // The next capture grabs the newest video frame, so pose age stays
+    // bounded by one inference, not two.
+    skippedSinceLastPose++
     return
   }
   const video = getVideoElement()
-  if (!video || video.readyState < 2) return
-  const w = video.videoWidth
-  const h = video.videoHeight
-  if (w === 0 || h === 0) return
-  if (!captureCanvas) {
-    captureCanvas = document.createElement('canvas')
-    captureCtx = captureCanvas.getContext('2d')
-  }
-  if (!captureCanvas || !captureCtx) return
-  captureCanvas.width = w
-  captureCanvas.height = h
-  captureCtx.drawImage(video, 0, 0)
-  const imageData = captureCtx.getImageData(0, 0, w, h)
-  const data = imageData.data
-  const len = w * h
-  const rgb = new Uint8Array(len * 3)
-  for (let i = 0; i < len; i++) {
-    const i4 = i * 4
-    const i3 = i * 3
-    rgb[i3] = data[i4]
-    rgb[i3 + 1] = data[i4 + 1]
-    rgb[i3 + 2] = data[i4 + 2]
-  }
-  consecutiveSkips = 0
-  if (halfFramerateMode) {
-    sendsWithoutSkip++
-    if (sendsWithoutSkip >= RECOVERY_SENDS) {
-      halfFramerateMode = false
-      sendsWithoutSkip = 0
+  if (!video || video.readyState < 2 || video.videoWidth === 0) return
+  void runInference(video)
+}
+
+async function runInference(video: HTMLVideoElement): Promise<void> {
+  if (!detector) return
+  busy = true
+  const capturedAt = performance.now()
+  const skippedFrames = skippedSinceLastPose
+  skippedSinceLastPose = 0
+  try {
+    const poses = await detector.estimatePoses(video, {
+      flipHorizontal: false,
+      maxPoses,
+    })
+    const receivedAt = performance.now()
+    const users: UserFrame[] = poses.map((pose, index) => ({ pose, index }))
+    setStatus({ trackedUserCount: users.length, tracking: true })
+    const options: FrameOptions = {
+      width: video.videoWidth,
+      height: video.videoHeight,
+      capturedAt,
+      receivedAt,
+      inferenceMs: receivedAt - capturedAt,
+      poseAgeMs: receivedAt - capturedAt,
+      skippedFrames,
     }
+    frameCallbacks.forEach((cb) => cb(users, options))
+    processFaces(users, video.videoWidth, video.videoHeight)
+  } catch {
+    // One bad frame must not wedge tracking; busy clears in finally.
+  } finally {
+    busy = false
   }
-  workerBusy = true
-  worker.postMessage({ type: 'frame', rgb, width: w, height: h }, [rgb.buffer])
+}
+
+type VideoFrameCallbackVideo = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: () => void) => number
+  cancelVideoFrameCallback?: (id: number) => void
 }
 
 export function startLoop(): void {
-  if (rafId != null) return
-  function tick(): void {
+  if (tracking) return
+  tracking = true
+  const video = getVideoElement() as VideoFrameCallbackVideo | null
+  if (video?.requestVideoFrameCallback) {
+    // Capture on new camera frames, not display frames: no grabbing the same
+    // (or a stale) video frame twice, and no waiting for a display tick after
+    // inference frees up.
+    const onVideoFrame = (): void => {
+      if (!tracking) return
+      videoFrameCallbackId = video.requestVideoFrameCallback!(onVideoFrame)
+      captureFrame()
+    }
+    videoFrameCallbackId = video.requestVideoFrameCallback(onVideoFrame)
+  } else {
+    const tick = (): void => {
+      if (!tracking) return
+      rafId = requestAnimationFrame(tick)
+      captureFrame()
+    }
     rafId = requestAnimationFrame(tick)
-    tickCount++
-    if (halfFramerateMode && tickCount % 2 !== 0) return
-    captureAndPostFrame()
   }
-  rafId = requestAnimationFrame(tick)
   setStatus({ tracking: true })
 }
 
-function resetLoopState(): void {
-  workerBusy = false
-  consecutiveSkips = 0
-  halfFramerateMode = false
-  tickCount = 0
-  sendsWithoutSkip = 0
-}
-
 export function stopLoop(): void {
+  tracking = false
   if (rafId != null) {
     cancelAnimationFrame(rafId)
     rafId = null
   }
-  resetLoopState()
+  const video = getVideoElement() as VideoFrameCallbackVideo | null
+  if (videoFrameCallbackId != null && video?.cancelVideoFrameCallback) {
+    video.cancelVideoFrameCallback(videoFrameCallbackId)
+  }
+  videoFrameCallbackId = null
+  busy = false
+  skippedSinceLastPose = 0
   setStatus({ tracking: false, trackedUserCount: 0 })
 }
 
-export function terminateWorker(): void {
+export function disposeDetector(): void {
   stopLoop()
-  if (worker) {
-    worker.terminate()
-    worker = null
+  if (detector) {
+    detector.dispose()
+    detector = null
   }
-  captureCanvas = null
-  captureCtx = null
 }
 
-export function isWorkerReady(): boolean {
-  return worker != null && getStatus().modelStatus === 'ready'
+export function isDetectorReady(): boolean {
+  return detector != null && getStatus().modelStatus === 'ready'
 }

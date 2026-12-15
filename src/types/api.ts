@@ -2,11 +2,25 @@ import type { Pose } from '@tensorflow-models/pose-detection'
 import type { Status } from './status.js'
 
 /**
- * Frame dimensions passed with each pose callback.
+ * Frame dimensions and timing passed with each pose callback.
+ *
+ * `width`/`height` are the source video dimensions; keypoint coordinates are in
+ * that space. Timestamps are `performance.now()`, so games can compute pose age
+ * and extrapolate: `performance.now() - capturedAt`.
  */
 export interface FrameOptions {
   width: number
   height: number
+  /** When the video frame that produced these poses was captured. */
+  capturedAt?: number
+  /** When inference finished and the poses were delivered. */
+  receivedAt?: number
+  /** Time spent in estimatePoses. */
+  inferenceMs?: number
+  /** Capture start -> poses delivered. How old this pose is when you get it. */
+  poseAgeMs?: number
+  /** Video frames skipped (inference still busy) since the previous pose. */
+  skippedFrames?: number
 }
 
 /**
@@ -45,12 +59,10 @@ export interface FaceSnapshot {
 export type DetectorModelType = 'lite' | 'full'
 
 /**
- * Options for init() – model and worker.
+ * Options for init() – the model.
  */
 export interface InitOptions {
   maxPoses?: number
-  /** URL to the worker script. If not set, uses default relative to main script. */
-  workerUrl?: string
   /** Enable and configure face snapshots from the video feed. */
   faceSnapshots?: FaceSnapshotOptions
   /** Enable landmark smoothing (adds some lag for stability). Default false. */

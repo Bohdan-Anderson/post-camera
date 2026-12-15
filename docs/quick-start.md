@@ -42,15 +42,9 @@ if (cameras.length) {
 
 ## 4. Using a bundler (Vite, etc.)
 
-Pass the worker URL so the library can load the pose-detection worker:
-
-```js
-await camera.init({
-  workerUrl: new URL('pose-camera/dist/pose-camera-worker.js', import.meta.url).href,
-})
-```
-
-See [Vite setup](./vite-setup.md) for a full example.
+Nothing special: inference runs on the main thread, so there is no worker
+file to copy or URL to configure. See [Vite setup](./vite-setup.md) for a
+full example.
 
 ## 5. Face snapshots (optional)
 
@@ -58,7 +52,6 @@ To get periodic 128×128 face crops from the video (derived from pose keypoints)
 
 ```js
 await camera.init({
-  workerUrl: new URL('pose-camera/dist/pose-camera-worker.js', import.meta.url).href,
   faceSnapshots: { enabled: true, intervalMs: 2000 },
 })
 const unsub = camera.onFaceUpdate((faces) => {
@@ -80,7 +73,7 @@ const input = document.querySelector('input[type="file"]')
 input.addEventListener('change', async () => {
   const file = input.files?.[0]
   if (!file) return
-  await camera.init({ workerUrl: '...' })
+  await camera.init()
   await camera.selectVideoFile(file)
   camera.startTracking()
 })
@@ -89,7 +82,7 @@ input.addEventListener('change', async () => {
 Or in one call (skips camera permission):
 
 ```js
-await camera.start({ workerUrl: '...', videoSource: file })
+await camera.start({ videoSource: file })
 ```
 
 Switch back to the camera with `selectCamera(deviceId)` anytime.

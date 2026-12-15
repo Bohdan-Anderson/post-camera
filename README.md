@@ -1,6 +1,6 @@
 # pose-camera
 
-Plug-and-play camera and pose detection for the browser. Uses a **Web Worker** for pose detection so the main thread stays responsive.
+Plug-and-play camera and pose detection for the browser. MoveNet inference runs on the **main thread**, directly against the video element — measured dramatically fresher than a worker pipeline in play (see Why no worker below). No worker file, no copy step, no URL to configure.
 
 ## Install
 
@@ -23,6 +23,8 @@ camera.setVideoElement(document.querySelector('video'))
 // Callbacks
 camera.onFrame((users, options) => {
   console.log(users.length, 'user(s)', options.width, options.height)
+  // options also carries timing: capturedAt, poseAgeMs, inferenceMs,
+  // skippedFrames
 })
 camera.onStatusChange((status) => {
   console.log('status', status.cameraReady, status.tracking, status.modelStatus)
@@ -44,18 +46,30 @@ await camera.start()
 
 ## How it works
 
-- **Main thread**: Camera, video element, your callbacks (`onFrame`, `onStatusChange`), and frame capture. No TensorFlow on the main thread.
-- **Web Worker**: TensorFlow and the pose model run in a dedicated worker. Frames are sent as RGB data; poses are posted back. The **API you use is the same** – no worker-specific code.
+Camera, video element, callbacks, and MoveNet inference all run on the main
+thread. `estimatePoses(video)` lets TFJS upload the frame straight to a WebGL
+texture — no `getImageData` readback, no pixel conversion, no transfer.
+Inference does occupy the main thread while it runs, but the pose that comes
+back is far fresher, which is what players feel.
 
-The worker script is loaded from `pose-camera-worker.js` next to the main script. With a **bundler** (Vite, Webpack, etc.), you may need to pass the worker URL so it resolves correctly:
+### Why no worker (unreleased)
 
-```js
-await camera.init({
-  workerUrl: new URL('pose-camera/dist/pose-camera-worker.js', import.meta.url).href
-})
-```
+This library used to run inference in a Web Worker. A/B measured with a
+hold-to-capture whack-a-mole diagnostic (2026-12-14), main-thread inference
+was, in the player's words, "night and day" versus the worker pipelines. The
+worker hop — capture, `getImageData` readback, pixel conversion, transfer,
+serialisation — costs more freshness than main-thread inference costs
+responsiveness, because MoveNet is small and GPU-backed: the worker was
+solving a problem that wasn't an issue. So the worker is gone entirely. If a
+future game ever janks from main-thread inference, the right fix is a worker
+that owns the camera track via `MediaStreamTrackProcessor`/`VideoFrame`
+(frame handles, not pixels), not a return to pixel postMessage.
 
-Or configure your bundler to expose the worker (e.g. Vite’s `?worker` or copying `node_modules/pose-camera/dist/pose-camera-worker.js` into your build).
+Capture is driven by `requestVideoFrameCallback` where available (new camera
+frames, not display frames), with latest-frame-wins dropping while inference
+is busy. Every `onFrame` options object carries `capturedAt`, `receivedAt`,
+`inferenceMs`, `poseAgeMs`, and `skippedFrames`, so a game can measure
+tracking latency and extrapolate poses by their age.
 
 ## API
 
@@ -64,7 +78,7 @@ Or configure your bundler to expose the worker (e.g. Vite’s `?worker` or copyi
 - **onFrame(cb)**, **onStatusChange(cb)**: Subscribe; return unsubscribe.
 - **onFaceUpdate(cb)**: Subscribe to face snapshots (when `faceSnapshots.enabled`). Callback receives `FaceSnapshot[]` (128×128 face crops); return unsubscribe.
 - **setFaceSnapshotOptions(options)**: Enable/disable face snapshots at runtime; options: `{ enabled, intervalMs? }`.
-- **init(options?)**: Load model (worker). Options: `maxPoses`, `workerUrl`, `faceSnapshots` (`{ enabled, intervalMs? }`), `enableSmoothing` (default `false`), `modelType` (`'lite'` | `'full'`, default `'lite'`).
+- **init(options?)**: Load model. Options: `maxPoses`, `faceSnapshots` (`{ enabled, intervalMs? }`), `enableSmoothing` (default `false`), `modelType` (`'lite'` | `'full'`, default `'lite'`).
 - **getAvailableCameras()**: List video input devices.
 - **selectCamera(deviceId, constraints?)**: Start stream and attach to video element.
 - **selectVideoFile(source)**: Use a looped video file (`File` or URL) instead of the camera; same status and tracking flow as `selectCamera`.
@@ -76,7 +90,7 @@ Or configure your bundler to expose the worker (e.g. Vite’s `?worker` or copyi
 ## Documentation
 
 - **[Quick start](docs/quick-start.md)** — Get running in a few steps.
-- **[Vite setup](docs/vite-setup.md)** — Example Vite project and worker URL options.
+- **[Vite setup](docs/vite-setup.md)** — Example Vite project.
 - **[API reference](docs/api.md)** — Full method and option details.
 - **[Types guide](docs/types.md)** — TypeScript types and usage.
 
